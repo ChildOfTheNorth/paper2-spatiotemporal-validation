@@ -1,0 +1,86 @@
+name: Paper3 frozen RKI backfill genuine as-of 2021-2022 aggregation
+on:
+  push:
+    branches: [paper3-ecdc-2022-recovery]
+    paths: [.github/workflows/paper3_rki_2022_26vintage_panel.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  panel:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - name: Install data tools
+        run: python -m pip install pandas numpy --quiet
+      - name: Retrieve archive and aggregate as-of state weeks
+        shell: bash
+        run: |
+          python - <<'PY'
+          import pandas as pd,numpy as np,datetime,os,json,hashlib,urllib.request,time
+          from pathlib import Path
+          dates="2021-11-08,2021-11-15,2021-11-22,2021-11-29,2021-12-06,2021-12-13,2021-12-20,2021-12-27,2022-01-03,2022-01-10,2022-01-17,2022-01-24,2022-01-31,2022-02-07,2022-02-14,2022-02-21,2022-02-28,2022-03-07,2022-03-14,2022-03-21,2022-03-28,2022-04-04,2022-04-11,2022-04-18,2022-04-25,2022-05-02".split(",")
+          out=Path("paper3_new_true_vintage");out.mkdir(exist_ok=True)
+          records=[];audit=[]
+          for date in dates:
+            filename=date+"_Deutschland_SarsCov2_Infektionen.csv.xz"
+            url="https://raw.githubusercontent.com/robert-koch-institut/SARS-CoV-2-Infektionen_in_Deutschland_Archiv/main/Archiv/"+filename
+            last=None
+            for attempt in range(3):
+              try:
+                req=urllib.request.Request(url,headers={"User-Agent":"Paper3 Frozen Backfill Academic Validation","Accept":"application/octet-stream"})
+                with urllib.request.urlopen(req,timeout=140) as response:
+                  data=response.read(50000000)
+                  resolved=response.url
+                  if response.read(1):raise ValueError("File exceeded 50MB bound")
+                if not data.startswith(bytes.fromhex("fd377a585a00")):raise ValueError("Not an XZ source archive")
+                raw=out/filename;raw.write_bytes(data)
+                sha=hashlib.sha256(data).hexdigest()
+                x=pd.read_csv(raw,compression="xz",encoding="utf-8-sig",usecols=["IdLandkreis","Meldedatum","NeuerFall","AnzahlFall"])
+                allrows=len(x);negative_corrections=int(x.NeuerFall.eq(-1).sum())
+                x=x.loc[x.NeuerFall.ne(-1)].copy()
+                cumulative=int(x.AnzahlFall.sum())
+                x.Meldedatum=pd.to_datetime(x.Meldedatum,errors="raise")
+                asof=pd.Timestamp(date)
+                if x.Meldedatum.max()>=asof:raise ValueError("Future Meldedatum in supposed as-of release")
+                x=x.loc[x.Meldedatum.ge(pd.Timestamp("2021-08-30"))].copy()
+                x["state_id"]=(x.IdLandkreis.astype(int)//1000)
+                if not x.state_id.between(1,16).all():raise ValueError("Invalid district to state code")
+                x["week_start"]=x.Meldedatum.dt.to_period("W-SUN").dt.start_time
+                x=x.loc[x.week_start.lt(asof)].copy()
+                z=x.groupby(["state_id","week_start"],as_index=False)["AnzahlFall"].sum().rename(columns={"AnzahlFall":"cases"})
+                z["release_date"]=asof
+                if z.state_id.nunique()!=16 or (z.cases<0).any():raise ValueError("Missing state or negative source count")
+                records.append(z[["release_date","state_id","week_start","cases"]])
+                audit.append({"release_date":date,"source_url":url,"resolved_url":resolved,"source_sha256":sha,"source_bytes":len(data),"source_rows":allrows,"negative_correction_rows_excluded":negative_corrections,"cumulative_source_active_cases":cumulative,"aggregated_state_week_rows":len(z),"state_count":z.state_id.nunique(),"status":"SUCCESS"})
+                raw.unlink()
+                print("SUCCESS",date,len(z),sha,flush=True)
+                break
+              except Exception as exc:
+                last=str(exc)
+                try:raw.unlink(missing_ok=True)
+                except Exception:pass
+                if attempt<2:time.sleep(2*(attempt+1))
+            else:
+              audit.append({"release_date":date,"source_url":url,"status":"FAILED","error":last})
+              print("FAILED",date,last,flush=True)
+          if records:
+            panel=pd.concat(records,ignore_index=True)
+            panel.to_csv(out/"new_RKI_asof_state_week_panel.csv",index=False)
+          manifest={"retrieved_utc":datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                    "source_repository":"https://github.com/robert-koch-institut/SARS-CoV-2-Infektionen_in_Deutschland_Archiv",
+                    "frozen_protocol_github_commit":"55ed89d8d5c9b3743e08dc611b119ab6d66f307e",
+                    "new_vintages_requested":len(dates),"new_vintages_successful":sum(row.get("status")=="SUCCESS" for row in audit),
+                    "revision_semantics":"Meldedatum weeks; exclude NeuerFall=-1 rows; no zero imputation",
+                    "snapshots":audit}
+          (out/"new_RKI_snapshot_provenance.json").write_text(json.dumps(manifest,indent=2))
+          if manifest["new_vintages_successful"]!=len(dates):raise SystemExit("INCOMPLETE new vintage source panel")
+          PY
+      - name: Upload source-derived panel and hashes
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: paper3-rki-26-extra-frozen-new-asof-aggregate
+          path: paper3_new_true_vintage/
+          retention-days: 7
+          if-no-files-found: error
