@@ -1,0 +1,40 @@
+name: Paper3 frozen external Germany case source
+on:
+  push:
+    branches: [paper3-ecdc-2022-recovery]
+    paths: [.github/workflows/paper3_external_germany_frozen.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  retrieve_external_source:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Fetch and hash public independently sourced regional cases
+        run: |
+          python - <<'PY'
+          import hashlib,urllib.request,json,datetime,os,csv
+          os.makedirs("germany_external",exist_ok=True)
+          url="https://raw.githubusercontent.com/asjadnaqvi/COVID19-European-Regional-Tracker/master/04_master/csv_nuts/germany_data.csv"
+          req=urllib.request.Request(url,headers={"User-Agent":"Paper3 Academic Source Comparison"})
+          with urllib.request.urlopen(req,timeout=150) as resp:
+            body=resp.read(25000000)
+            final_url=resp.url
+            ct=resp.headers.get("Content-Type","")
+            if resp.read(1):raise RuntimeError("Germany data exceeded explicit size cap")
+          if not body.startswith(b"nuts3_id;date") or len(body)<50000:raise RuntimeError("Unexpected content, refuse modeling")
+          target="germany_external/germany_tracker_daily_2022_snapshot.csv"
+          open(target,"wb").write(body)
+          r={"retrieved_utc":datetime.datetime.now(datetime.timezone.utc).isoformat(),"source_url":url,"resolved_url":final_url,"sha256":hashlib.sha256(body).hexdigest(),"bytes":len(body),"mime":ct,
+            "research_source":"Naqvi European Regional Tracker, 04_master/csv_nuts/germany_data.csv",
+            "model_evaluation_freeze_commit":"6e74ebe623473733a7bc07733e8761f4cbeae4c1",
+            "contemporary_vintage":False}
+          open("germany_external/download_manifest.json","w").write(json.dumps(r,indent=2))
+          print(json.dumps(r,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: paper3-independent-germany-daily
+          path: germany_external/
+          retention-days: 7
