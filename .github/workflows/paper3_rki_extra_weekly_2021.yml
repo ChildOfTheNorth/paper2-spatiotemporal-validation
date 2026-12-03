@@ -1,0 +1,43 @@
+name: Paper3 additional official RKI weekly as-of snapshots
+on:
+  push:
+    branches: [paper3-ecdc-2022-recovery]
+    paths: [.github/workflows/paper3_rki_extra_weekly_2021.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  snapshots:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - name: Fetch and hash four weekly snapshots
+        shell: bash
+        run: |
+          python - <<'PY'
+          import hashlib,urllib.request,datetime,json,os
+          os.makedirs("rki_extra",exist_ok=True)
+          dates=['2021-09-20','2021-10-11','2021-10-18','2021-10-25']
+          out={"retrieved_utc":datetime.datetime.now(datetime.timezone.utc).isoformat(),"source":"RKI official SARS-CoV-2-Infektionen_in_Deutschland_Archiv","source_type":"date_stamped_asof_vintage","snapshots":{}}
+          for dt in dates:
+            n=dt+"_Deutschland_SarsCov2_Infektionen.csv.xz"
+            url="https://raw.githubusercontent.com/robert-koch-institut/SARS-CoV-2-Infektionen_in_Deutschland_Archiv/main/Archiv/"+n
+            entry={"url":url,"asof_date":dt}
+            try:
+              with urllib.request.urlopen(urllib.request.Request(url,headers={"User-Agent":"Paper3 Academic Source Vintage Audit"}),timeout=120) as f:
+                data=f.read(25000000)
+                final=f.url
+                if f.read(1):raise ValueError("Exceeded size cap")
+              if not data.startswith(bytes.fromhex("fd377a585a00")):raise ValueError("Invalid xz magic")
+              open("rki_extra/"+n,"wb").write(data)
+              entry.update({"status":"SUCCESS","bytes":len(data),"sha256":hashlib.sha256(data).hexdigest(),"final_url":final})
+            except Exception as e:entry.update({"status":"FAILED","error":str(e)})
+            print(dt,entry,flush=True)
+            out["snapshots"][dt]=entry
+          json.dump(out,open("rki_extra/manifest_extra.json","w"),indent=2)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: paper3-rki-extra-four-weekly-vintages
+          path: rki_extra/
+          retention-days: 7
