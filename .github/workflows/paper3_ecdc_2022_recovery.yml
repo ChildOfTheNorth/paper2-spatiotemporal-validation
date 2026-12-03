@@ -44,7 +44,7 @@ jobs:
                   content_type = response.headers.get("Content-Type","")
                   if response.read(1):
                     raise ValueError("Exceeded 25MB strict retrieval limit")
-                expected_magic = data[:4] == b"PK\\x03\\x04" if filename.endswith(".xlsx") else (len(data)>1000 and not data[:500].lstrip().lower().startswith(b"<html"))
+                expected_magic = data[:2] == b"PK" if filename.endswith(".xlsx") else (len(data)>1000 and not data[:500].lstrip().lower().startswith(b"<html"))
                 if not expected_magic: raise ValueError("Invalid content signature or too short")
                 with open("paper3_source/"+filename, "wb") as file: file.write(data)
                 entry.update({"success": True, "url": url, "final_url": final_url,
