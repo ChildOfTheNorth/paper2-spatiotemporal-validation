@@ -1,0 +1,53 @@
+name: Paper3 alternate official ECDC format check
+on:
+  push:
+    branches: [paper3-ecdc-2022-recovery]
+    paths: [.github/workflows/paper3_archive_format_audit.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Fetch and hash alternate public formats
+        shell: bash
+        run: |
+          python - <<'PY'
+          import os,json,urllib.request,datetime,hashlib,re
+          os.makedirs("audit",exist_ok=True)
+          urls={
+          "week_csv_data.csv":"https://opendata.ecdc.europa.eu/covid19/subnationalcaseweekly/csv/data.csv",
+          "week_xlsx_data.xlsx":"https://opendata.ecdc.europa.eu/covid19/subnationalcaseweekly/xlsx/data.xlsx",
+          "week_json_data.json":"https://opendata.ecdc.europa.eu/covid19/subnationalcaseweekly/json/data.json",
+          "week_csv_dir":"https://opendata.ecdc.europa.eu/covid19/subnationalcaseweekly/csv/",
+          "official_archive_html":"https://www.ecdc.europa.eu/en/publications-data/weekly-subnational-14-day-notification-rate-covid-19",
+          "testing_archive_xlsx":"https://www.ecdc.europa.eu/sites/default/files/documents/weekly_testing_data_EUEEAUK_2022-09-15.xlsx"}
+          out={"date":datetime.datetime.now(datetime.timezone.utc).isoformat(),"formats":{}}
+          for key,url in urls.items():
+            try:
+              req=urllib.request.Request(url,headers={"User-Agent":"Mozilla/5.0 (academic source verification)","Accept":"*/*"})
+              with urllib.request.urlopen(req,timeout=80) as f:
+                data=f.read(60000000)
+                if f.read(1):raise ValueError("Exceeded 60MB")
+                final=f.url;mime=f.headers.get("Content-Type","")
+              x={"ok":True,"bytes":len(data),"sha256":hashlib.sha256(data).hexdigest(),"mime":mime,"final_url":final,"prefix":data[:80].decode("utf-8","replace")}
+              if key=="week_csv_data.csv":
+                matches=re.findall(r"20[0-9][0-9]-[0-9][0-9]",data.decode("utf-8-sig","replace"))
+                x["max_week"]=max(matches) if matches else None;x["lines"]=data.count(b"\n")
+              if key=="official_archive_html":
+                st=data.decode("utf-8","replace")
+                x["candidate_links"]=re.findall(r"https?://[^\x22\s<>]+(?:subnationalcaseweekly|weekly_testing)[^\x22\s<>]*",st,re.I)[:30]
+              if key!="official_archive_html" and len(data)<50000000:
+                open("audit/"+key,"wb").write(data)
+              out["formats"][key]=x
+            except Exception as e:out["formats"][key]={"ok":False,"error":str(e)[:400]}
+          json.dump(out,open("audit/manifest.json","w"),indent=2)
+          print(json.dumps({k:{"ok":v.get("ok"),"bytes":v.get("bytes"),"error":v.get("error")} for k,v in out["formats"].items()},indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: paper3-ecdc-alternate-format-audit
+          path: audit/
+          retention-days: 7
