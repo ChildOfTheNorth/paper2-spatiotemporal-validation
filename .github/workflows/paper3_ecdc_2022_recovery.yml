@@ -1,0 +1,66 @@
+name: Paper 3 ECDC 2022 public-source recovery
+on:
+  push:
+    branches:
+      - paper3-ecdc-2022-recovery
+    paths:
+      - .github/workflows/paper3_ecdc_2022_recovery.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  fetch_public_data:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - name: Fetch and hash exact public archive
+        shell: bash
+        run: |
+          python - <<'PY'
+          import hashlib, json, os, urllib.request, datetime, time
+          os.makedirs("paper3_source", exist_ok=True)
+          urls = {
+            "ECDC_subnational_weekly_14day_2022.csv": [
+              "https://opendata.ecdc.europa.eu/covid19/subnationalcaseweekly/csv/data.csv",
+              "https://opendata.ecdc.europa.eu/covid19/subnationalcaseweekly/csv",
+            ],
+            "ECDC_weekly_testing_2022-09-15.xlsx": [
+              "https://www.ecdc.europa.eu/sites/default/files/documents/weekly_testing_data_EUEEAUK_2022-09-15.xlsx",
+            ],
+            "GISCO_NUTS2_2021.geojson": [
+              "https://gisco-services.ec.europa.eu/distribution/v2/nuts/geojson/NUTS_RG_03M_2021_4326_LEVL_2.geojson",
+            ]
+          }
+          manifest = {"retrieved_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                      "notes": "Public historical ECDC archives; NOT contemporaneous reporting vintages.", "sources": {}}
+          for filename, candidates in urls.items():
+            entry = {"success": False, "attempts": []}
+            for url in candidates:
+              try:
+                request = urllib.request.Request(url, headers={"User-Agent": "Paper3-Academic-Source-Audit/1.0", "Accept": "*/*"})
+                with urllib.request.urlopen(request, timeout=100) as response:
+                  data = response.read(25000000)
+                  final_url = response.url
+                  content_type = response.headers.get("Content-Type","")
+                  if response.read(1):
+                    raise ValueError("Exceeded 25MB strict retrieval limit")
+                expected_magic = data[:4] == b"PK\\x03\\x04" if filename.endswith(".xlsx") else (len(data)>1000 and not data[:500].lstrip().lower().startswith(b"<html"))
+                if not expected_magic: raise ValueError("Invalid content signature or too short")
+                with open("paper3_source/"+filename, "wb") as file: file.write(data)
+                entry.update({"success": True, "url": url, "final_url": final_url,
+                              "content_type": content_type, "bytes": len(data),
+                              "sha256": hashlib.sha256(data).hexdigest()})
+                break
+              except Exception as exc:
+                entry["attempts"].append({"url":url,"error": str(exc)[:500]})
+            manifest["sources"][filename] = entry
+            print(filename, "OK" if entry["success"] else "FAIL", entry.get("bytes",0), flush=True)
+          with open("paper3_source/download_manifest.json","w") as f: json.dump(manifest,f,indent=2)
+          PY
+      - name: Upload source and manifest (even when one source failed)
+        uses: actions/upload-artifact@v4
+        with:
+          name: paper3-ecdc-2022-source-recovery
+          path: paper3_source/
+          retention-days: 7
+          if-no-files-found: error
