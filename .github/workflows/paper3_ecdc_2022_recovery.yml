@@ -27,6 +27,12 @@ jobs:
             "ECDC_weekly_testing_2022-09-15.xlsx": [
               "https://www.ecdc.europa.eu/sites/default/files/documents/weekly_testing_data_EUEEAUK_2022-09-15.xlsx",
             ],
+            "GISCO_NUTS3_2021.geojson": [
+              "https://gisco-services.ec.europa.eu/distribution/v2/nuts/geojson/NUTS_RG_03M_2021_4326_LEVL_3.geojson",
+            ],
+            "EUROSTAT_NUTS3_population_2020_2021.json": [
+              "https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/demo_r_pjanaggr3?sex=T&age=TOTAL&unit=NR&freq=A&time=2020&time=2021&lang=EN",
+            ],
             "GISCO_NUTS2_2021.geojson": [
               "https://gisco-services.ec.europa.eu/distribution/v2/nuts/geojson/NUTS_RG_03M_2021_4326_LEVL_2.geojson",
             ]
